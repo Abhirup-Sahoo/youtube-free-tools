@@ -26,6 +26,8 @@ export interface EnhancerCapabilities {
   authConfigured: boolean
   storageConfigured: boolean
   workerConfigured: boolean
+  workerReachable: boolean
+  workerError?: string | null
   ffmpegAvailable: boolean
   aiEnhancementAvailable: boolean
   aiProvider: string | null

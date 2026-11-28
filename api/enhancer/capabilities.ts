@@ -28,8 +28,9 @@ export async function GET(): Promise<Response> {
   let ffmpegAvailable = false
   let aiEnhancementAvailable = false
   let aiProvider: string | null = null
-  let supportedCodecs: OutputCodec[] = ['h264']
+  let supportedCodecs: OutputCodec[] = []
   let workerReachable = false
+  let workerError: string | null = null
 
   if (workerConfigured) {
     try {
@@ -49,12 +50,25 @@ export async function GET(): Promise<Response> {
         ffmpegAvailable = Boolean(data.ffmpegAvailable)
         aiEnhancementAvailable = Boolean(data.aiEnhancementAvailable)
         aiProvider = data.aiProvider ?? null
-        if (Array.isArray(data.supportedCodecs) && data.supportedCodecs.length > 0) {
-          supportedCodecs = data.supportedCodecs
+        if (ffmpegAvailable) {
+          supportedCodecs =
+            Array.isArray(data.supportedCodecs) && data.supportedCodecs.length > 0
+              ? data.supportedCodecs
+              : ['h264']
         }
+      } else {
+        workerReachable = false
+        workerError =
+          res.status === 401 || res.status === 403
+            ? 'Worker rejected authentication token (verify ENHANCER_WORKER_SECRET).'
+            : `Worker health check returned HTTP ${res.status}.`
       }
-    } catch {
+    } catch (err: unknown) {
       workerReachable = false
+      workerError =
+        err instanceof Error && err.name === 'AbortError'
+          ? 'Worker health check timed out after 2.5s.'
+          : 'Configured processing worker is currently unreachable.'
     }
   }
 
@@ -62,7 +76,9 @@ export async function GET(): Promise<Response> {
     ready: authConfigured && storageConfigured && workerConfigured && workerReachable && ffmpegAvailable,
     authConfigured,
     storageConfigured,
-    workerConfigured: workerConfigured && workerReachable,
+    workerConfigured,
+    workerReachable,
+    workerError,
     ffmpegAvailable,
     aiEnhancementAvailable,
     aiProvider,

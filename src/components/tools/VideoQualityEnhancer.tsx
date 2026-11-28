@@ -13,6 +13,8 @@ import {
   StopCircle,
   Cpu,
   HardDrive,
+  Lock,
+  Server,
   Info,
   Film,
   Volume2,
@@ -280,12 +282,14 @@ export const VideoQualityEnhancer: React.FC = () => {
     setStatusMessage('')
   }
 
+  const hevcSupported = !capabilities?.ffmpegAvailable || capabilities.supportedCodecs.includes('h265')
+  const effectiveCodec: OutputCodec = codec === 'h265' && !hevcSupported ? 'h264' : codec
   const targetDims = calculateTargetDimensions(sourceWidth || 1920, sourceHeight || 1080, resolution)
   const estimatedSize = estimateOutputSizeBytes({
     targetWidth: targetDims.width,
     targetHeight: targetDims.height,
     durationSeconds: durationSeconds || 10,
-    codec,
+    codec: effectiveCodec,
     quality,
     preserveAudio,
   })
@@ -337,26 +341,12 @@ export const VideoQualityEnhancer: React.FC = () => {
 
   const handleStartEnhancement = async () => {
     if (!selectedFile || validationError) return
+    if (!capabilities?.ready) return
+    if (mode === 'ai' && !capabilities.aiEnhancementAvailable) return
+
     setProcessError(null)
     setJob(null)
     stopPolling()
-
-    if (!capabilities?.ready) {
-      const missing = capabilities?.missingConfig?.length
-        ? `Missing environment configuration: ${capabilities.missingConfig.join(', ')}.`
-        : capsError || 'External FFmpeg/GPU worker and S3 storage must be configured before processing.'
-      setPhase('error')
-      setProcessError(missing)
-      return
-    }
-
-    if (mode === 'ai' && !capabilities.aiEnhancementAvailable) {
-      setPhase('error')
-      setProcessError(
-        'AI Video Enhancement requires a configured GPU Real-ESRGAN worker (AI_ENHANCER_API_URL or REALESRGAN_BIN_PATH). Select Standard Upscaling (FFmpeg) or configure the AI GPU worker.'
-      )
-      return
-    }
 
     const controller = new AbortController()
     abortControllerRef.current = controller
@@ -426,7 +416,7 @@ export const VideoQualityEnhancer: React.FC = () => {
           fileSizeBytes: selectedFile.size,
           resolution,
           mode,
-          codec,
+          codec: effectiveCodec,
           preset,
           quality,
           aiStrength,
@@ -497,7 +487,110 @@ export const VideoQualityEnhancer: React.FC = () => {
   const isBusy = phase === 'authenticating' || phase === 'uploading' || phase === 'queued' || phase === 'processing'
   const progressValue =
     phase === 'uploading' ? uploadProgress : job ? job.progress : phase === 'queued' ? 5 : 0
-  const hevcSupported = capabilities?.supportedCodecs.includes('h265') ?? true
+  const isAiModeBlocked = mode === 'ai' && !capabilities?.aiEnhancementAvailable
+  const hasMissingConfig = Boolean(capabilities?.missingConfig?.length)
+  const canStartEnhancement =
+    Boolean(selectedFile) &&
+    !validationError &&
+    !loadingCaps &&
+    Boolean(capabilities?.ready) &&
+    !isAiModeBlocked &&
+    !isBusy
+
+  const backendStatusItems = [
+    {
+      key: 'auth',
+      label: 'Authentication',
+      ok: Boolean(capabilities?.authConfigured),
+      detail: !capabilities
+        ? loadingCaps
+          ? 'Checking...'
+          : 'Unavailable'
+        : capabilities.authConfigured
+          ? 'Session Ready'
+          : 'Not Configured',
+      icon: Lock,
+    },
+    {
+      key: 'storage',
+      label: 'Object Storage',
+      ok: Boolean(capabilities?.storageConfigured),
+      detail: !capabilities
+        ? loadingCaps
+          ? 'Checking...'
+          : 'Unavailable'
+        : capabilities.storageConfigured
+          ? 'S3 Configured'
+          : 'Not Configured',
+      icon: HardDrive,
+    },
+    {
+      key: 'worker',
+      label: 'Worker Connectivity',
+      ok: Boolean(capabilities?.workerConfigured && capabilities?.workerReachable),
+      detail: !capabilities
+        ? loadingCaps
+          ? 'Checking...'
+          : 'Unavailable'
+        : !capabilities.workerConfigured
+          ? 'Not Configured'
+          : capabilities.workerReachable
+            ? 'Connected'
+            : 'Unreachable',
+      icon: Server,
+    },
+    {
+      key: 'ffmpeg',
+      label: 'FFmpeg Availability',
+      ok: Boolean(capabilities?.ffmpegAvailable),
+      detail: !capabilities
+        ? loadingCaps
+          ? 'Checking...'
+          : 'Unavailable'
+        : capabilities.ffmpegAvailable
+          ? `Ready (${capabilities.supportedCodecs.map((c) => c.toUpperCase()).join('/') || 'H264'})`
+          : capabilities.workerReachable
+            ? 'Binary Missing'
+            : 'Pending Worker',
+      icon: Cpu,
+    },
+    {
+      key: 'ai',
+      label: 'AI Enhancement',
+      ok: Boolean(capabilities?.aiEnhancementAvailable),
+      detail: !capabilities
+        ? loadingCaps
+          ? 'Checking...'
+          : 'Unavailable'
+        : capabilities.aiEnhancementAvailable
+          ? capabilities.aiProvider || 'GPU Ready'
+          : capabilities.workerReachable
+            ? 'GPU Not Configured'
+            : 'Optional / Pending',
+      icon: Sparkles,
+    },
+  ]
+
+  const backendHeadline =
+    loadingCaps && !capabilities
+      ? 'Checking Processing Backend Status...'
+      : capabilities?.ready
+        ? 'External FFmpeg Worker & S3 Object Storage Connected'
+        : !capabilities && capsError
+          ? 'Backend Capabilities Endpoint Unavailable'
+          : hasMissingConfig
+            ? 'Backend Configuration Required'
+            : 'External Processing Worker Unavailable'
+
+  const backendDescription =
+    capabilities?.ready
+      ? `FFmpeg worker connected (${capabilities.supportedCodecs.map((c) => c.toUpperCase()).join(' / ')}). Max file: ${formatBytes(maxFileSizeBytes)}, max duration: ${formatDuration(maxDurationSeconds)}.`
+      : !capabilities && capsError
+        ? capsError
+        : hasMissingConfig
+          ? `Cloud transcoding is paused because required server environment variables are not configured: ${capabilities!.missingConfig.join(', ')}. Deploy S3 storage, SESSION_SECRET, and the external /worker service to process videos.`
+          : capabilities?.workerError ||
+            'All server environment variables are set, but the external /worker service is unreachable or FFmpeg is unavailable on the host.'
 
   return (
     <div className="w-full max-w-7xl mx-auto py-8 px-4 sm:px-6 lg:px-8 space-y-6">
@@ -524,7 +617,7 @@ export const VideoQualityEnhancer: React.FC = () => {
             className="glass-pill glass-interactive inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${loadingCaps ? 'animate-spin' : ''}`} />
-            <span>Check Worker</span>
+            <span>Refresh Backend Status</span>
           </button>
 
           {videoSrc && (
@@ -541,52 +634,70 @@ export const VideoQualityEnhancer: React.FC = () => {
         </div>
       </div>
 
-      {/* Infrastructure Capability / Integration Boundary Banner */}
-      <div className="glass-surface rounded-2xl p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-        <div className="flex items-start gap-3">
-          <div
-            className={`p-2.5 rounded-xl border flex-shrink-0 ${
-              capabilities?.ready
-                ? 'bg-emerald-500/10 border-emerald-500/20 text-emerald-600 dark:text-emerald-400'
-                : 'bg-amber-500/10 border-amber-500/20 text-amber-600 dark:text-amber-400'
-            }`}
-          >
-            {capabilities?.ready ? <CheckCircle2 className="w-5 h-5" /> : <Cpu className="w-5 h-5" />}
-          </div>
-          <div className="space-y-1 text-xs sm:text-sm">
-            <div className="font-bold text-slate-900 dark:text-white flex flex-wrap items-center gap-2">
-              <span>
-                {loadingCaps
-                  ? 'Checking processing worker & storage configuration...'
-                  : capabilities?.ready
-                    ? 'External FFmpeg Worker & S3 Object Storage Connected'
-                    : 'Processing Backend Configuration Required'}
-              </span>
-              {capabilities && (
-                <span className="glass-inset px-2 py-0.5 rounded-md text-[11px] font-semibold text-slate-700 dark:text-slate-300">
-                  AI Model: {capabilities.aiEnhancementAvailable ? capabilities.aiProvider || 'Active' : 'Not Configured'}
-                </span>
-              )}
+      {/* Infrastructure Capability / Backend Configuration Panel */}
+      <div className="glass-surface rounded-2xl p-4 sm:p-5 space-y-4">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          <div className="flex items-start gap-3">
+            <div
+              className={`p-2.5 rounded-xl border flex-shrink-0 ${
+                capabilities?.ready
+                  ? 'bg-emerald-500/10 border-emerald-500/20 text-emerald-600 dark:text-emerald-400'
+                  : 'bg-amber-500/10 border-amber-500/20 text-amber-600 dark:text-amber-400'
+              }`}
+            >
+              {capabilities?.ready ? <CheckCircle2 className="w-5 h-5" /> : <Server className="w-5 h-5" />}
             </div>
-            <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-              {capabilities?.ready
-                ? `FFmpeg worker ready (${capabilities.supportedCodecs.map((c) => c.toUpperCase()).join(' / ')}). Max file: ${formatBytes(maxFileSizeBytes)}, max duration: ${formatDuration(maxDurationSeconds)}.`
-                : capabilities?.missingConfig?.length
-                  ? `Missing server environment variables: ${capabilities.missingConfig.join(', ')}. Configure S3 storage, SESSION_SECRET, and the external /worker service to enable cloud rendering.`
-                  : capsError || 'Heavy FFmpeg / AI enhancement runs on a dedicated worker outside Vercel serverless functions.'}
-            </p>
+            <div className="space-y-1 text-xs sm:text-sm">
+              <div className="font-bold text-slate-900 dark:text-white flex flex-wrap items-center gap-2">
+                <span>{backendHeadline}</span>
+                <span
+                  className={`px-2 py-0.5 rounded-md text-[11px] font-semibold border ${
+                    capabilities?.ready
+                      ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-700 dark:text-emerald-400'
+                      : 'bg-amber-500/10 border-amber-500/25 text-amber-700 dark:text-amber-300'
+                  }`}
+                >
+                  {loadingCaps && !capabilities
+                    ? 'Probing'
+                    : capabilities?.ready
+                      ? 'Backend Ready'
+                      : hasMissingConfig || !capabilities
+                        ? 'Configuration Required'
+                        : 'Worker Offline'}
+                </span>
+              </div>
+              <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
+                {backendDescription}
+              </p>
+            </div>
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 text-[11px] font-semibold flex-shrink-0">
-          <span className="glass-inset px-2.5 py-1 rounded-lg flex items-center gap-1.5 text-slate-700 dark:text-slate-300">
-            <HardDrive className="w-3.5 h-3.5 text-red-500" />
-            <span>Storage: {capabilities?.storageConfigured ? 'Ready' : 'Unconfigured'}</span>
-          </span>
-          <span className="glass-inset px-2.5 py-1 rounded-lg flex items-center gap-1.5 text-slate-700 dark:text-slate-300">
-            <Cpu className="w-3.5 h-3.5 text-red-500" />
-            <span>FFmpeg: {capabilities?.ffmpegAvailable ? 'Ready' : 'Unconfigured'}</span>
-          </span>
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
+          {backendStatusItems.map(({ key, label, ok, detail, icon: StatusIcon }) => (
+            <div
+              key={key}
+              className="glass-inset px-3 py-2.5 rounded-xl flex items-center gap-2.5 min-w-0"
+            >
+              <StatusIcon
+                className={`w-4 h-4 flex-shrink-0 ${
+                  ok ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-600 dark:text-amber-400'
+                }`}
+              />
+              <div className="min-w-0 flex-1">
+                <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 block truncate">
+                  {label}
+                </span>
+                <span
+                  className={`text-xs font-bold block truncate ${
+                    ok ? 'text-emerald-700 dark:text-emerald-400' : 'text-slate-800 dark:text-slate-200'
+                  }`}
+                >
+                  {detail}
+                </span>
+              </div>
+            </div>
+          ))}
         </div>
       </div>
 
@@ -771,14 +882,16 @@ export const VideoQualityEnhancer: React.FC = () => {
                     <div className="glass-inset p-3.5 rounded-xl text-xs sm:text-sm text-rose-700 dark:text-rose-300 border-rose-500/25">
                       {processError}
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => void handleRetryJob()}
-                      className="glass-pill glass-interactive inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold text-slate-800 dark:text-white cursor-pointer"
-                    >
-                      <RefreshCw className="w-3.5 h-3.5 text-red-500" />
-                      <span>Retry Job</span>
-                    </button>
+                    {capabilities?.ready && (
+                      <button
+                        type="button"
+                        onClick={() => void handleRetryJob()}
+                        className="glass-pill glass-interactive inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold text-slate-800 dark:text-white cursor-pointer"
+                      >
+                        <RefreshCw className="w-3.5 h-3.5 text-red-500" />
+                        <span>Retry Job</span>
+                      </button>
+                    )}
                   </div>
                 )}
 
@@ -986,7 +1099,7 @@ export const VideoQualityEnhancer: React.FC = () => {
                   <select
                     id="output-codec"
                     disabled={isBusy}
-                    value={codec}
+                    value={effectiveCodec}
                     onChange={(e) => setCodec(e.target.value as OutputCodec)}
                     className="glass-inset w-full px-2.5 py-2 rounded-xl text-xs font-semibold text-slate-900 dark:text-white cursor-pointer"
                   >
@@ -1058,15 +1171,36 @@ export const VideoQualityEnhancer: React.FC = () => {
                 <div className="flex justify-between">
                   <span>Output Container:</span>
                   <strong className="font-mono text-slate-900 dark:text-white">
-                    MP4 ({codec.toUpperCase()})
+                    MP4 ({effectiveCodec.toUpperCase()})
                   </strong>
                 </div>
               </div>
 
+              {/* Configuration / AI Worker Requirement Notice */}
+              {!loadingCaps && (!capabilities?.ready || isAiModeBlocked) && (
+                <div
+                  role="status"
+                  className="glass-inset p-3.5 rounded-xl border-amber-500/30 bg-amber-500/8 text-xs text-amber-800 dark:text-amber-300 space-y-1 leading-relaxed"
+                >
+                  <p className="font-bold text-slate-900 dark:text-white">
+                    {!capabilities?.ready
+                      ? 'Cloud Processing Requires Backend Configuration'
+                      : 'AI GPU Worker Not Configured'}
+                  </p>
+                  <p>
+                    {!capabilities?.ready
+                      ? capabilities?.missingConfig?.length
+                        ? `Configure ${capabilities.missingConfig.join(', ')} on the server and click Refresh Backend Status above to unlock enhancement.`
+                        : capsError || capabilities?.workerError || 'External FFmpeg worker is unreachable or unavailable. Check worker logs and refresh backend status.'
+                      : 'Mode 2 (Real-ESRGAN AI Enhancement) requires a GPU worker configured with AI_ENHANCER_API_URL or REALESRGAN_BIN_PATH. Switch to Mode 1 (FFmpeg Lanczos) to process without GPU AI.'}
+                  </p>
+                </div>
+              )}
+
               {/* Primary Enhance Button */}
               <button
                 type="button"
-                disabled={isBusy || Boolean(validationError)}
+                disabled={!canStartEnhancement}
                 onClick={() => void handleStartEnhancement()}
                 className="w-full inline-flex items-center justify-center gap-2.5 px-6 py-4 rounded-2xl text-base font-bold text-white bg-red-600 hover:bg-red-500 shadow-lg shadow-red-600/20 transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
               >
@@ -1074,7 +1208,13 @@ export const VideoQualityEnhancer: React.FC = () => {
                 <span>
                   {isBusy
                     ? 'Processing Video...'
-                    : `Enhance to ${RESOLUTION_SPECS.find((s) => s.id === resolution)?.shortLabel || '4K'}`}
+                    : loadingCaps
+                      ? 'Checking Backend Status...'
+                      : !capabilities?.ready
+                        ? 'Backend Configuration Required'
+                        : isAiModeBlocked
+                          ? 'AI GPU Worker Not Configured'
+                          : `Enhance to ${RESOLUTION_SPECS.find((s) => s.id === resolution)?.shortLabel || '4K'}`}
                 </span>
               </button>
 
