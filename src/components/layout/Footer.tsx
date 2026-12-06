@@ -2,11 +2,11 @@ import React from 'react'
 import { Link } from 'react-router-dom'
 import { Logo } from '../common/Logo'
 import { SITE_CONFIG } from '../../config/siteConfig'
-import type { ModalType } from '../modals/InfoModal'
+import { useConsent } from '../../context/useConsent'
 import { Heart, Video, Image, Search, Music, FileCode, ArrowUpRight, Shield, Wand2 } from 'lucide-react'
 
 interface FooterProps {
-  onOpenModal: (type: ModalType) => void
+  onOpenModal?: (type: 'privacy' | 'terms' | 'contact' | null) => void
 }
 
 const CURRENT_YEAR = new Date().getFullYear()
@@ -20,7 +20,8 @@ const toolLinks = [
   { label: 'Local Video Converter', route: '/tools/video-converter', icon: FileCode },
 ]
 
-export const Footer: React.FC<FooterProps> = ({ onOpenModal }) => {
+export const Footer: React.FC<FooterProps> = () => {
+  const { openPreferences } = useConsent()
   return (
     <footer className="relative border-t border-slate-200/80 dark:border-white/[0.08] bg-white/60 dark:bg-[#090a0e]/85 backdrop-blur-xl overflow-hidden transition-colors">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
@@ -66,8 +67,8 @@ export const Footer: React.FC<FooterProps> = ({ onOpenModal }) => {
               <ul className="space-y-2 text-sm">
                 {[
                   { label: 'Home', to: '/' },
-                  { label: 'Tools Directory', to: '/#tools' },
-                  { label: 'About', to: '/#about' },
+                  { label: 'Tools Directory', to: '/tools' },
+                  { label: 'About Us', to: '/about' },
                 ].map(({ label, to }) => (
                   <li key={to}>
                     <Link
@@ -84,24 +85,30 @@ export const Footer: React.FC<FooterProps> = ({ onOpenModal }) => {
             <div className="space-y-3">
               <h4 className="text-xs font-bold uppercase tracking-widest text-slate-500 dark:text-slate-400">Legal</h4>
               <ul className="space-y-2 text-sm">
-                {(
-                  [
-                    { label: 'Privacy Policy', type: 'privacy' },
-                    { label: 'Terms of Service', type: 'terms' },
-                    { label: 'Contact Us', type: 'contact' },
-                  ] as { label: string; type: ModalType }[]
-                ).map(({ label, type }) => (
-                  <li key={type}>
-                    <button
-                      type="button"
-                      onClick={() => onOpenModal(type)}
-                      className="inline-flex items-center gap-1.5 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition-colors text-left cursor-pointer group"
+                {[
+                  { label: 'Privacy Policy', to: '/privacy-policy' },
+                  { label: 'Terms of Service', to: '/terms' },
+                  { label: 'Contact Us', to: '/contact' },
+                ].map(({ label, to }) => (
+                  <li key={to}>
+                    <Link
+                      to={to}
+                      className="inline-flex items-center gap-1.5 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition-colors group"
                     >
                       <span>{label}</span>
                       <ArrowUpRight className="w-3 h-3 opacity-0 group-hover:opacity-60 transition-opacity -mb-0.5" />
-                    </button>
+                    </Link>
                   </li>
                 ))}
+                <li>
+                  <button
+                    type="button"
+                    onClick={openPreferences}
+                    className="inline-flex items-center gap-1.5 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition-colors text-left cursor-pointer"
+                  >
+                    <span>Cookie Preferences</span>
+                  </button>
+                </li>
               </ul>
             </div>
           </div>

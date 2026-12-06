@@ -1,0 +1,6 @@
+# Google AdSense authorized digital sellers file.
+# Set VITE_ADSENSE_PUBLISHER_ID=ca-pub-XXXXXXXXXXXXXXXX in Vercel Environment Variables
+# to automatically emit your live publisher entry during `npm run build`, or replace
+# the commented line below with your real publisher ID (`pub-` + 16 digits):
+#
+# google.com, pub-XXXXXXXXXXXXXXXX, DIRECT, f08c47fec0942fa0

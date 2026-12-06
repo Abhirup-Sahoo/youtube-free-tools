@@ -1,15 +1,23 @@
 import { useState, useEffect } from 'react'
 import { BrowserRouter, Routes, Route, useLocation } from 'react-router-dom'
 import { ThemeProvider } from './context/ThemeContext'
+import { ConsentProvider } from './context/ConsentContext'
+import { AdSenseProvider } from './components/ads'
 import { Header } from './components/layout/Header'
 import { Footer } from './components/layout/Footer'
+import { CookieConsentBanner } from './components/common/CookieConsentBanner'
 import { HomePage } from './pages/HomePage'
+import { ToolsDirectoryPage } from './pages/ToolsDirectoryPage'
 import { VideoCropperPage } from './pages/VideoCropperPage'
 import { ImageCropperPage } from './pages/ImageCropperPage'
 import { YouTubeLinkAnalyzerPage } from './pages/YouTubeLinkAnalyzerPage'
 import { LocalVideoConverterPage } from './pages/LocalVideoConverterPage'
 import { VideoToAudioConverterPage } from './pages/VideoToAudioConverterPage'
 import { VideoQualityEnhancerPage } from './pages/VideoQualityEnhancerPage'
+import { PrivacyPolicyPage } from './pages/PrivacyPolicyPage'
+import { TermsPage } from './pages/TermsPage'
+import { AboutPage } from './pages/AboutPage'
+import { ContactPage } from './pages/ContactPage'
 import { InfoModal, type ModalType } from './components/modals/InfoModal'
 
 // Scroll restoration helper
@@ -52,12 +60,17 @@ function AppContent() {
       <main id="main-content" className="flex-1">
         <Routes>
           <Route path="/" element={<HomePage />} />
+          <Route path="/tools" element={<ToolsDirectoryPage />} />
           <Route path="/tools/video-enhancer" element={<VideoQualityEnhancerPage />} />
           <Route path="/tools/video-cropper" element={<VideoCropperPage />} />
           <Route path="/tools/image-cropper" element={<ImageCropperPage />} />
           <Route path="/tools/youtube-analyzer" element={<YouTubeLinkAnalyzerPage />} />
           <Route path="/tools/video-converter" element={<LocalVideoConverterPage />} />
           <Route path="/tools/video-to-audio" element={<VideoToAudioConverterPage />} />
+          <Route path="/privacy-policy" element={<PrivacyPolicyPage />} />
+          <Route path="/terms" element={<TermsPage />} />
+          <Route path="/about" element={<AboutPage />} />
+          <Route path="/contact" element={<ContactPage />} />
           <Route path="*" element={<HomePage />} />
         </Routes>
       </main>
@@ -67,6 +80,9 @@ function AppContent() {
 
       {/* Legal / Policy Modal */}
       <InfoModal type={modalType} onClose={() => setModalType(null)} />
+
+      {/* Cookie & Advertising Preferences */}
+      <CookieConsentBanner />
     </div>
   )
 }
@@ -74,9 +90,13 @@ function AppContent() {
 export function App() {
   return (
     <ThemeProvider>
-      <BrowserRouter>
-        <AppContent />
-      </BrowserRouter>
+      <ConsentProvider>
+        <AdSenseProvider>
+          <BrowserRouter>
+            <AppContent />
+          </BrowserRouter>
+        </AdSenseProvider>
+      </ConsentProvider>
     </ThemeProvider>
   )
 }
