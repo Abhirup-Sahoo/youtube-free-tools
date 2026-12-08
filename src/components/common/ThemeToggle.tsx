@@ -19,12 +19,6 @@ export const ThemeToggle: React.FC<{ className?: string }> = ({ className = '' }
         key={theme}
         style={{ animation: 'spinIn 0.25s cubic-bezier(0.34, 1.56, 0.64, 1)' }}
       >
-        <style>{`
-          @keyframes spinIn {
-            from { opacity: 0; transform: rotate(-90deg) scale(0.6); }
-            to { opacity: 1; transform: rotate(0deg) scale(1); }
-          }
-        `}</style>
         {isDark ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
       </span>
     </button>

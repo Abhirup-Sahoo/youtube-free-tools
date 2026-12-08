@@ -15,7 +15,7 @@ export const ToolsDirectoryPage: React.FC = () => {
         canonicalPath="/tools"
       />
       <Breadcrumb items={[{ label: 'All Tools', icon: Wrench }]} />
-      <ToolsSection />
+      <ToolsSection headingAs="h1" />
       <ContentAd slotId={ADSENSE_CONFIG.slots.content} />
     </div>
   )

@@ -1,4 +1,4 @@
-import React, { useState, useRef, useCallback } from 'react'
+import React, { useState, useRef, useEffect, useCallback } from 'react'
 import {
   Upload,
   Play,
@@ -56,6 +56,18 @@ export const VideoCropper: React.FC = () => {
   const cancelProcessingRef = useRef<boolean>(false)
   const mediaRecorderRef = useRef<MediaRecorder | null>(null)
 
+  useEffect(() => {
+    return () => {
+      if (videoSrc) URL.revokeObjectURL(videoSrc)
+    }
+  }, [videoSrc])
+
+  useEffect(() => {
+    return () => {
+      if (processedVideoUrl) URL.revokeObjectURL(processedVideoUrl)
+    }
+  }, [processedVideoUrl])
+
   // Format seconds to mm:ss
   const formatTime = (secs: number) => {
     if (isNaN(secs)) return '00:00'
@@ -98,6 +110,7 @@ export const VideoCropper: React.FC = () => {
   // Handle Video File Upload
   const handleFile = (file: File) => {
     setErrorMsg(null)
+    if (processedVideoUrl) URL.revokeObjectURL(processedVideoUrl)
     setProcessedVideoUrl(null)
     setProcessedFileSize(null)
 
@@ -105,6 +118,8 @@ export const VideoCropper: React.FC = () => {
       setErrorMsg('Please upload a valid video file (MP4, WebM, MOV).')
       return
     }
+
+    if (videoSrc) URL.revokeObjectURL(videoSrc)
 
     const sizeStr = file.size > 1024 * 1024
       ? `${(file.size / (1024 * 1024)).toFixed(1)} MB`

@@ -49,6 +49,21 @@ export const ImageCropper: React.FC = () => {
   const containerRef = useRef<HTMLDivElement>(null)
   const imageElementRef = useRef<HTMLImageElement>(null)
 
+  useEffect(() => {
+    return () => {
+      if (croppedPreviewUrl) URL.revokeObjectURL(croppedPreviewUrl)
+    }
+  }, [croppedPreviewUrl])
+
+  useEffect(() => {
+    if (!showPreviewModal) return
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setShowPreviewModal(false)
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [showPreviewModal])
+
   // Calculate default crop box based on aspect ratio
   const calculateDefaultCrop = useCallback((preset: AspectRatioOption, imgW: number, imgH: number): CropRect => {
     let ratio = 16 / 9
@@ -577,6 +592,7 @@ export const ImageCropper: React.FC = () => {
         <div
           role="dialog"
           aria-modal="true"
+          aria-labelledby="image-cropper-preview-title"
           className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/85 backdrop-blur-md animate-in fade-in duration-200"
           onClick={() => setShowPreviewModal(false)}
         >
@@ -585,9 +601,9 @@ export const ImageCropper: React.FC = () => {
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between w-full border-b border-slate-200/70 dark:border-white/[0.08] pb-3">
-              <h4 className="text-base font-bold text-slate-900 dark:text-white">
+              <h2 id="image-cropper-preview-title" className="text-base font-bold text-slate-900 dark:text-white">
                 Cropped Preview ({Math.round(cropRect.width)} × {Math.round(cropRect.height)} px)
-              </h4>
+              </h2>
               <button
                 type="button"
                 onClick={() => setShowPreviewModal(false)}

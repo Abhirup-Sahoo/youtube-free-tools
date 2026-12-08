@@ -14,7 +14,7 @@ interface BreadcrumbProps {
 
 export const Breadcrumb: React.FC<BreadcrumbProps> = ({ items }) => {
   return (
-    <div className="border-b border-slate-200/70 dark:border-white/[0.08] bg-white/50 dark:bg-white/[0.02] backdrop-blur-md">
+    <div className="border-b border-slate-200/70 dark:border-white/[0.08] bg-white/70 dark:bg-[#0b0c10]/65 backdrop-blur-md">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-3">
         <nav className="flex items-center gap-1.5 text-xs font-medium text-slate-600 dark:text-slate-400" aria-label="Breadcrumb">
           <Link
@@ -30,10 +30,13 @@ export const Breadcrumb: React.FC<BreadcrumbProps> = ({ items }) => {
             const isLast = i === items.length - 1
             return (
               <React.Fragment key={item.label}>
-                <ChevronRight className="w-3 h-3 opacity-40 flex-shrink-0" />
+                <ChevronRight className="w-3 h-3 opacity-40 flex-shrink-0" aria-hidden="true" />
                 {isLast ? (
-                  <span className="flex items-center gap-1 text-red-600 dark:text-red-400 font-semibold">
-                    {Icon && <Icon className="w-3 h-3" />}
+                  <span
+                    aria-current="page"
+                    className="flex items-center gap-1 text-red-600 dark:text-red-400 font-semibold"
+                  >
+                    {Icon && <Icon className="w-3 h-3" aria-hidden="true" />}
                     {item.label}
                   </span>
                 ) : item.href ? (

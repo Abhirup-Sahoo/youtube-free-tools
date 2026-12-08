@@ -1,4 +1,4 @@
-import React, { useState, useRef } from 'react'
+import React, { useState, useRef, useEffect } from 'react'
 import { Link } from 'react-router-dom'
 import {
   Search,
@@ -108,6 +108,21 @@ export const YouTubeLinkAnalyzer: React.FC = () => {
 
   const localVideoRef = useRef<HTMLVideoElement>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
+
+  useEffect(() => {
+    return () => {
+      if (localFileUrl) URL.revokeObjectURL(localFileUrl)
+    }
+  }, [localFileUrl])
+
+  useEffect(() => {
+    if (!showThumbModal) return
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setShowThumbModal(false)
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [showThumbModal])
 
   // Copy helper
   const handleCopy = (text: string, key: string) => {
@@ -1348,6 +1363,7 @@ export const YouTubeLinkAnalyzer: React.FC = () => {
         <div
           role="dialog"
           aria-modal="true"
+          aria-labelledby="yt-thumb-modal-title"
           className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/85 backdrop-blur-md animate-in fade-in duration-200"
           onClick={() => setShowThumbModal(false)}
         >
@@ -1356,9 +1372,9 @@ export const YouTubeLinkAnalyzer: React.FC = () => {
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between w-full border-b border-slate-200/70 dark:border-white/[0.08] pb-3">
-              <h4 className="text-base font-bold text-slate-900 dark:text-white">
+              <h2 id="yt-thumb-modal-title" className="text-base font-bold text-slate-900 dark:text-white">
                 Thumbnail Preview ({selectedThumbRes.toUpperCase()})
-              </h4>
+              </h2>
               <button
                 type="button"
                 onClick={() => setShowThumbModal(false)}

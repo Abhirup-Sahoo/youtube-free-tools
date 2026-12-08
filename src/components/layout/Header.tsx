@@ -161,13 +161,6 @@ export const Header: React.FC = () => {
                   className="glass-surface-elevated absolute left-0 mt-3 w-84 max-w-[calc(100vw-2rem)] rounded-2xl p-2 z-50"
                   style={{ animation: 'fadeSlideDown 0.16s ease-out' }}
                 >
-                  <style>{`
-                    @keyframes fadeSlideDown {
-                      from { opacity: 0; transform: translateY(-6px) scale(0.98); }
-                      to { opacity: 1; transform: translateY(0) scale(1); }
-                    }
-                  `}</style>
-
                   {navTools.map(({ title, subtitle, route, icon: Icon, tag, tagColor }) => {
                     const isActiveRoute = normalizedPath === route
                     return (

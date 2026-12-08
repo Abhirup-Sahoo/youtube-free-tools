@@ -1,4 +1,4 @@
-import React, { useState, useRef } from 'react'
+import React, { useState, useRef, useEffect } from 'react'
 import {
   Upload,
   Play,
@@ -45,8 +45,21 @@ export const VideoToAudioConverter: React.FC = () => {
   const videoRef = useRef<HTMLVideoElement>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
 
+  useEffect(() => {
+    return () => {
+      if (videoSrc) URL.revokeObjectURL(videoSrc)
+    }
+  }, [videoSrc])
+
+  useEffect(() => {
+    return () => {
+      if (convertedAudioUrl) URL.revokeObjectURL(convertedAudioUrl)
+    }
+  }, [convertedAudioUrl])
+
   const handleFile = (file: File) => {
     setErrorMsg(null)
+    if (convertedAudioUrl) URL.revokeObjectURL(convertedAudioUrl)
     setConvertedAudioUrl(null)
     setConvertedSizeStr(null)
 
@@ -54,6 +67,8 @@ export const VideoToAudioConverter: React.FC = () => {
       setErrorMsg('Please upload a valid local video file (MP4, WebM, MOV, MKV, AVI).')
       return
     }
+
+    if (videoSrc) URL.revokeObjectURL(videoSrc)
 
     const sizeStr =
       file.size > 1024 * 1024

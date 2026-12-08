@@ -90,7 +90,8 @@ const badgeStyles = {
   red: 'bg-red-500/10 text-red-700 dark:text-red-400 border-red-500/20',
 }
 
-export const ToolsSection: React.FC = () => {
+export const ToolsSection: React.FC<{ headingAs?: 'h1' | 'h2' }> = ({ headingAs = 'h2' }) => {
+  const Heading = headingAs
   return (
     <section id="tools" className="relative py-20 sm:py-28 scroll-mt-24">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
@@ -101,12 +102,12 @@ export const ToolsSection: React.FC = () => {
             <span>Creator Toolkit</span>
           </div>
 
-          <h2 className="text-4xl sm:text-5xl font-extrabold text-slate-900 dark:text-white tracking-tight leading-[1.1]">
+          <Heading className="text-4xl sm:text-5xl font-extrabold text-slate-900 dark:text-white tracking-tight leading-[1.1]">
             All Tools, Zero{' '}
             <span className="text-red-600 dark:text-red-500">
               Compromise
             </span>
-          </h2>
+          </Heading>
 
           <p className="mt-4 text-base sm:text-lg text-slate-600 dark:text-slate-300 leading-relaxed max-w-2xl mx-auto">
             Precision media editing, analysis, and up to 4K video enhancement designed for modern YouTube workflows.
@@ -207,7 +208,7 @@ export const ToolsSection: React.FC = () => {
             <Clock className="w-5 h-5" />
           </div>
           <div className="flex-1">
-            <h4 className="text-base font-bold text-slate-900 dark:text-white">More creator tools in development</h4>
+            <h3 className="text-base font-bold text-slate-900 dark:text-white">More creator tools in development</h3>
             <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
               Additional utilities including subtitle timing editors and thumbnail A/B previewers are planned next.
             </p>

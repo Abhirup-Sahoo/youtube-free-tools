@@ -44,7 +44,7 @@ export const Footer: React.FC<FooterProps> = () => {
 
           {/* Tools */}
           <div className="md:col-span-4 space-y-4">
-            <h4 className="text-xs font-bold uppercase tracking-widest text-slate-500 dark:text-slate-400">Tools</h4>
+            <h2 className="text-xs font-bold uppercase tracking-widest text-slate-500 dark:text-slate-400">Tools</h2>
             <ul className="space-y-2.5">
               {toolLinks.map(({ label, route, icon: Icon }) => (
                 <li key={route}>
@@ -63,7 +63,7 @@ export const Footer: React.FC<FooterProps> = () => {
           {/* Navigation & Legal */}
           <div className="md:col-span-3 space-y-8">
             <div className="space-y-3">
-              <h4 className="text-xs font-bold uppercase tracking-widest text-slate-500 dark:text-slate-400">Navigation</h4>
+              <h2 className="text-xs font-bold uppercase tracking-widest text-slate-500 dark:text-slate-400">Navigation</h2>
               <ul className="space-y-2 text-sm">
                 {[
                   { label: 'Home', to: '/' },
@@ -83,7 +83,7 @@ export const Footer: React.FC<FooterProps> = () => {
             </div>
 
             <div className="space-y-3">
-              <h4 className="text-xs font-bold uppercase tracking-widest text-slate-500 dark:text-slate-400">Legal</h4>
+              <h2 className="text-xs font-bold uppercase tracking-widest text-slate-500 dark:text-slate-400">Legal</h2>
               <ul className="space-y-2 text-sm">
                 {[
                   { label: 'Privacy Policy', to: '/privacy-policy' },

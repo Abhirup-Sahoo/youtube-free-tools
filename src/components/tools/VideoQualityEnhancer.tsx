@@ -37,6 +37,12 @@ import {
   formatBytes,
   formatDuration,
 } from '../../utils/enhancerMath'
+import {
+  detectDeviceUpscaleCapabilities,
+  upscaleVideoOnDevice,
+  type DeviceUpscaleCapabilities,
+  type LocalUpscaleResult,
+} from '../../utils/localVideoUpscaler'
 
 const ACCEPTED_EXTENSIONS = /\.(mp4|mov|mkv|webm)$/i
 const ACCEPTED_MIME_TYPES = [
@@ -91,7 +97,11 @@ function uploadWithProgress(
 }
 
 export const VideoQualityEnhancer: React.FC = () => {
-  // Backend / Infrastructure capabilities
+  // Execution target: default to On-Device (Storage + CPU + GPU); Cloud Worker optional if configured
+  const [executionTarget, setExecutionTarget] = useState<'device' | 'cloud'>('device')
+  const [deviceCaps, setDeviceCaps] = useState<DeviceUpscaleCapabilities | null>(null)
+
+  // Backend / Infrastructure capabilities (optional cloud worker)
   const [capabilities, setCapabilities] = useState<EnhancerCapabilities | null>(null)
   const [loadingCaps, setLoadingCaps] = useState<boolean>(true)
   const [capsError, setCapsError] = useState<string | null>(null)
@@ -115,9 +125,12 @@ export const VideoQualityEnhancer: React.FC = () => {
   const [temporalConsistency, setTemporalConsistency] = useState<boolean>(true)
   const [preserveAudio, setPreserveAudio] = useState<boolean>(true)
 
-  // Upload & background job state
+  // Upload & background / local job state
   const [phase, setPhase] = useState<'idle' | 'authenticating' | 'uploading' | 'queued' | 'processing' | 'done' | 'error'>('idle')
   const [uploadProgress, setUploadProgress] = useState<number>(0)
+  const [localProgress, setLocalProgress] = useState<number>(0)
+  const [localResult, setLocalResult] = useState<LocalUpscaleResult | null>(null)
+  const [localDownloadUrl, setLocalDownloadUrl] = useState<string | null>(null)
   const [job, setJob] = useState<EnhancementJob | null>(null)
   const [statusMessage, setStatusMessage] = useState<string>('')
   const [processError, setProcessError] = useState<string | null>(null)
@@ -157,6 +170,9 @@ export const VideoQualityEnhancer: React.FC = () => {
 
   useEffect(() => {
     let active = true
+    void detectDeviceUpscaleCapabilities().then((caps) => {
+      if (active) setDeviceCaps(caps)
+    })
     ;(async () => {
       try {
         const res = await fetch('/api/enhancer/capabilities')
@@ -198,6 +214,12 @@ export const VideoQualityEnhancer: React.FC = () => {
     }
   }, [videoSrc])
 
+  useEffect(() => {
+    return () => {
+      if (localDownloadUrl) URL.revokeObjectURL(localDownloadUrl)
+    }
+  }, [localDownloadUrl])
+
   const stopPolling = () => {
     if (pollTimerRef.current !== null) {
       window.clearTimeout(pollTimerRef.current)
@@ -209,6 +231,10 @@ export const VideoQualityEnhancer: React.FC = () => {
     setValidationError(null)
     setProcessError(null)
     setJob(null)
+    if (localDownloadUrl) URL.revokeObjectURL(localDownloadUrl)
+    setLocalDownloadUrl(null)
+    setLocalResult(null)
+    setLocalProgress(0)
     setPhase('idle')
     setUploadProgress(0)
     stopPolling()
@@ -269,8 +295,12 @@ export const VideoQualityEnhancer: React.FC = () => {
     stopPolling()
     abortControllerRef.current?.abort()
     if (videoSrc) URL.revokeObjectURL(videoSrc)
+    if (localDownloadUrl) URL.revokeObjectURL(localDownloadUrl)
     setSelectedFile(null)
     setVideoSrc(null)
+    setLocalDownloadUrl(null)
+    setLocalResult(null)
+    setLocalProgress(0)
     setSourceWidth(0)
     setSourceHeight(0)
     setDurationSeconds(0)
@@ -282,7 +312,10 @@ export const VideoQualityEnhancer: React.FC = () => {
     setStatusMessage('')
   }
 
-  const hevcSupported = !capabilities?.ffmpegAvailable || capabilities.supportedCodecs.includes('h265')
+  const hevcSupported =
+    executionTarget === 'device'
+      ? Boolean(deviceCaps?.h265Supported)
+      : !capabilities?.ffmpegAvailable || capabilities.supportedCodecs.includes('h265')
   const effectiveCodec: OutputCodec = codec === 'h265' && !hevcSupported ? 'h264' : codec
   const targetDims = calculateTargetDimensions(sourceWidth || 1920, sourceHeight || 1080, resolution)
   const estimatedSize = estimateOutputSizeBytes({
@@ -341,15 +374,57 @@ export const VideoQualityEnhancer: React.FC = () => {
 
   const handleStartEnhancement = async () => {
     if (!selectedFile || validationError) return
-    if (!capabilities?.ready) return
-    if (mode === 'ai' && !capabilities.aiEnhancementAvailable) return
 
     setProcessError(null)
     setJob(null)
+    if (localDownloadUrl) URL.revokeObjectURL(localDownloadUrl)
+    setLocalDownloadUrl(null)
+    setLocalResult(null)
+    setLocalProgress(0)
     stopPolling()
 
     const controller = new AbortController()
     abortControllerRef.current = controller
+
+    if (executionTarget === 'device') {
+      try {
+        setPhase('processing')
+        setStatusMessage('Initializing on-device WebGL2 GPU & CPU encoder...')
+        const result = await upscaleVideoOnDevice({
+          file: selectedFile,
+          resolution,
+          mode,
+          codec: effectiveCodec,
+          preset,
+          quality,
+          aiStrength,
+          denoise,
+          preserveAudio,
+          signal: controller.signal,
+          onProgress: (pct, stage) => {
+            setLocalProgress(pct)
+            setStatusMessage(stage)
+          },
+        })
+        const outUrl = URL.createObjectURL(result.blob)
+        setLocalResult(result)
+        setLocalDownloadUrl(outUrl)
+        setLocalProgress(100)
+        setPhase('done')
+      } catch (err: unknown) {
+        if (controller.signal.aborted) {
+          setPhase('idle')
+          setStatusMessage('')
+          return
+        }
+        setPhase('error')
+        setProcessError(err instanceof Error ? err.message : 'On-device upscaling could not complete.')
+      }
+      return
+    }
+
+    if (!capabilities?.ready) return
+    if (mode === 'ai' && !capabilities.aiEnhancementAvailable) return
 
     try {
       // Step 1: Ensure signed session cookie
@@ -486,18 +561,75 @@ export const VideoQualityEnhancer: React.FC = () => {
 
   const isBusy = phase === 'authenticating' || phase === 'uploading' || phase === 'queued' || phase === 'processing'
   const progressValue =
-    phase === 'uploading' ? uploadProgress : job ? job.progress : phase === 'queued' ? 5 : 0
-  const isAiModeBlocked = mode === 'ai' && !capabilities?.aiEnhancementAvailable
+    executionTarget === 'device'
+      ? localProgress
+      : phase === 'uploading'
+        ? uploadProgress
+        : job
+          ? job.progress
+          : phase === 'queued'
+            ? 5
+            : 0
+  const isAiModeBlocked = executionTarget === 'cloud' && mode === 'ai' && !capabilities?.aiEnhancementAvailable
   const hasMissingConfig = Boolean(capabilities?.missingConfig?.length)
   const canStartEnhancement =
-    Boolean(selectedFile) &&
-    !validationError &&
-    !loadingCaps &&
-    Boolean(capabilities?.ready) &&
-    !isAiModeBlocked &&
-    !isBusy
+    executionTarget === 'device'
+      ? Boolean(selectedFile) && !validationError && !isBusy
+      : Boolean(selectedFile) &&
+        !validationError &&
+        !loadingCaps &&
+        Boolean(capabilities?.ready) &&
+        !isAiModeBlocked &&
+        !isBusy
 
-  const backendStatusItems = [
+  const backendStatusItems =
+    executionTarget === 'device'
+      ? [
+          {
+            key: 'storage',
+            label: 'Device Storage',
+            ok: Boolean(deviceCaps?.storageReady ?? true),
+            detail: deviceCaps?.storageQuotaMb
+              ? `Local (${Math.round(deviceCaps.storageQuotaMb / 1024)} GB avail)`
+              : 'Local Blob Ready',
+            icon: HardDrive,
+          },
+          {
+            key: 'gpu',
+            label: 'Device GPU',
+            ok: Boolean(deviceCaps?.gpuReady),
+            detail: deviceCaps ? (deviceCaps.gpuReady ? deviceCaps.gpuLabel : 'Canvas 2D Fallback') : 'Probing...',
+            icon: Sparkles,
+          },
+          {
+            key: 'cpu',
+            label: 'Device CPU / Codec',
+            ok: true,
+            detail: deviceCaps
+              ? deviceCaps.webCodecsReady
+                ? deviceCaps.hardwareEncodingLikely
+                  ? 'WebCodecs Hardware'
+                  : 'WebCodecs CPU'
+                : 'MediaRecorder'
+              : 'Probing...',
+            icon: Cpu,
+          },
+          {
+            key: 'target',
+            label: '4K Output Target',
+            ok: true,
+            detail: 'Up to 3840 × 2160',
+            icon: Film,
+          },
+          {
+            key: 'cloud',
+            label: 'Cloud Worker',
+            ok: Boolean(capabilities?.ready),
+            detail: capabilities?.ready ? 'Connected (Optional)' : 'Optional (Using Device)',
+            icon: Server,
+          },
+        ]
+      : [
     {
       key: 'auth',
       label: 'Authentication',
@@ -572,25 +704,29 @@ export const VideoQualityEnhancer: React.FC = () => {
   ]
 
   const backendHeadline =
-    loadingCaps && !capabilities
-      ? 'Checking Processing Backend Status...'
-      : capabilities?.ready
-        ? 'External FFmpeg Worker & S3 Object Storage Connected'
-        : !capabilities && capsError
-          ? 'Backend Capabilities Endpoint Unavailable'
-          : hasMissingConfig
-            ? 'Backend Configuration Required'
-            : 'External Processing Worker Unavailable'
+    executionTarget === 'device'
+      ? 'On-Device Storage, CPU & GPU 4K Upscaling Ready'
+      : loadingCaps && !capabilities
+        ? 'Checking Processing Backend Status...'
+        : capabilities?.ready
+          ? 'External FFmpeg Worker & S3 Object Storage Connected'
+          : !capabilities && capsError
+            ? 'Backend Capabilities Endpoint Unavailable'
+            : hasMissingConfig
+              ? 'Backend Configuration Required'
+              : 'External Processing Worker Unavailable'
 
   const backendDescription =
-    capabilities?.ready
-      ? `FFmpeg worker connected (${capabilities.supportedCodecs.map((c) => c.toUpperCase()).join(' / ')}). Max file: ${formatBytes(maxFileSizeBytes)}, max duration: ${formatDuration(maxDurationSeconds)}.`
-      : !capabilities && capsError
-        ? capsError
-        : hasMissingConfig
-          ? `Cloud transcoding is paused because required server environment variables are not configured: ${capabilities!.missingConfig.join(', ')}. Deploy S3 storage, SESSION_SECRET, and the external /worker service to process videos.`
-          : capabilities?.workerError ||
-            'All server environment variables are set, but the external /worker service is unreachable or FFmpeg is unavailable on the host.'
+    executionTarget === 'device'
+      ? 'Processes videos directly on your device using WebGL2 GPU shaders, local device memory/storage, and hardware/CPU WebCodecs MP4 encoding — zero cloud upload required.'
+      : capabilities?.ready
+        ? `FFmpeg worker connected (${capabilities.supportedCodecs.map((c) => c.toUpperCase()).join(' / ')}). Max file: ${formatBytes(maxFileSizeBytes)}, max duration: ${formatDuration(maxDurationSeconds)}.`
+        : !capabilities && capsError
+          ? capsError
+          : hasMissingConfig
+            ? `Cloud transcoding is paused because required server environment variables are not configured: ${capabilities!.missingConfig.join(', ')}. Switch to On-Device mode above or configure /worker.`
+            : capabilities?.workerError ||
+              'All server environment variables are set, but the external /worker service is unreachable or FFmpeg is unavailable on the host.'
 
   return (
     <div className="w-full max-w-7xl mx-auto py-8 px-4 sm:px-6 lg:px-8 space-y-6">
@@ -640,30 +776,36 @@ export const VideoQualityEnhancer: React.FC = () => {
           <div className="flex items-start gap-3">
             <div
               className={`p-2.5 rounded-xl border flex-shrink-0 ${
-                capabilities?.ready
+                executionTarget === 'device' || capabilities?.ready
                   ? 'bg-emerald-500/10 border-emerald-500/20 text-emerald-600 dark:text-emerald-400'
                   : 'bg-amber-500/10 border-amber-500/20 text-amber-600 dark:text-amber-400'
               }`}
             >
-              {capabilities?.ready ? <CheckCircle2 className="w-5 h-5" /> : <Server className="w-5 h-5" />}
+              {executionTarget === 'device' || capabilities?.ready ? (
+                <CheckCircle2 className="w-5 h-5" />
+              ) : (
+                <Server className="w-5 h-5" />
+              )}
             </div>
             <div className="space-y-1 text-xs sm:text-sm">
               <div className="font-bold text-slate-900 dark:text-white flex flex-wrap items-center gap-2">
                 <span>{backendHeadline}</span>
                 <span
                   className={`px-2 py-0.5 rounded-md text-[11px] font-semibold border ${
-                    capabilities?.ready
+                    executionTarget === 'device' || capabilities?.ready
                       ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-700 dark:text-emerald-400'
                       : 'bg-amber-500/10 border-amber-500/25 text-amber-700 dark:text-amber-300'
                   }`}
                 >
-                  {loadingCaps && !capabilities
-                    ? 'Probing'
-                    : capabilities?.ready
-                      ? 'Backend Ready'
-                      : hasMissingConfig || !capabilities
-                        ? 'Configuration Required'
-                        : 'Worker Offline'}
+                  {executionTarget === 'device'
+                    ? 'On-Device Active'
+                    : loadingCaps && !capabilities
+                      ? 'Probing'
+                      : capabilities?.ready
+                        ? 'Cloud Ready'
+                        : hasMissingConfig || !capabilities
+                          ? 'Configuration Required'
+                          : 'Worker Offline'}
                 </span>
               </div>
               <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
@@ -671,6 +813,35 @@ export const VideoQualityEnhancer: React.FC = () => {
               </p>
             </div>
           </div>
+
+          {capabilities?.ready && (
+            <div className="glass-inset p-1 rounded-xl inline-flex items-center gap-1 self-start lg:self-center flex-shrink-0">
+              <button
+                type="button"
+                disabled={isBusy}
+                onClick={() => setExecutionTarget('device')}
+                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                  executionTarget === 'device'
+                    ? 'bg-red-600 text-white shadow-sm'
+                    : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                }`}
+              >
+                On-Device (CPU/GPU)
+              </button>
+              <button
+                type="button"
+                disabled={isBusy}
+                onClick={() => setExecutionTarget('cloud')}
+                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                  executionTarget === 'cloud'
+                    ? 'bg-red-600 text-white shadow-sm'
+                    : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                }`}
+              >
+                Cloud Worker
+              </button>
+            </div>
+          )}
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
@@ -864,7 +1035,11 @@ export const VideoQualityEnhancer: React.FC = () => {
                       className="glass-progress w-full h-2.5 block"
                     />
                     <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
-                      <span>Job ID: {job?.id || 'initializing'}</span>
+                      <span>
+                        {executionTarget === 'device'
+                          ? 'Engine: On-Device Storage, CPU & GPU'
+                          : `Job ID: ${job?.id || 'initializing'}`}
+                      </span>
                       <button
                         type="button"
                         onClick={() => void handleCancelJob()}
@@ -882,16 +1057,42 @@ export const VideoQualityEnhancer: React.FC = () => {
                     <div className="glass-inset p-3.5 rounded-xl text-xs sm:text-sm text-rose-700 dark:text-rose-300 border-rose-500/25">
                       {processError}
                     </div>
-                    {capabilities?.ready && (
+                    {(executionTarget === 'device' || capabilities?.ready) && (
                       <button
                         type="button"
                         onClick={() => void handleRetryJob()}
                         className="glass-pill glass-interactive inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold text-slate-800 dark:text-white cursor-pointer"
                       >
                         <RefreshCw className="w-3.5 h-3.5 text-red-500" />
-                        <span>Retry Job</span>
+                        <span>Retry</span>
                       </button>
                     )}
+                  </div>
+                )}
+
+                {phase === 'done' && localDownloadUrl && localResult && (
+                  <div className="space-y-4">
+                    <div className="glass-inset p-3.5 rounded-xl text-xs text-slate-600 dark:text-slate-300 flex flex-wrap items-center justify-between gap-2">
+                      <span>
+                        Output: <strong className="font-mono text-slate-900 dark:text-white">{localResult.width} × {localResult.height}</strong> ({localResult.codecUsed.toUpperCase()})
+                      </span>
+                      <span>
+                        Size: <strong className="font-mono text-slate-900 dark:text-white">{formatBytes(localResult.blob.size)}</strong>
+                      </span>
+                    </div>
+
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                      Processed locally via <strong className="text-slate-700 dark:text-slate-200">{localResult.engineLabel}</strong>.
+                    </p>
+
+                    <a
+                      href={localDownloadUrl}
+                      download={localResult.filename}
+                      className="w-full inline-flex items-center justify-center gap-2.5 px-6 py-4 rounded-2xl text-base font-bold text-white bg-emerald-600 hover:bg-emerald-500 shadow-md transition-all"
+                    >
+                      <Download className="w-5 h-5" />
+                      <span>Download Enhanced Video ({localResult.filename.endsWith('.webm') ? 'WebM' : 'MP4'})</span>
+                    </a>
                   </div>
                 )}
 
@@ -994,13 +1195,19 @@ export const VideoQualityEnhancer: React.FC = () => {
                     }`}
                   >
                     <div className="flex items-center justify-between">
-                      <span className="text-xs font-bold">Mode 1: Standard Upscaling (FFmpeg Lanczos)</span>
+                      <span className="text-xs font-bold">
+                        {executionTarget === 'device'
+                          ? 'Mode 1: Standard Upscaling (GPU Bicubic)'
+                          : 'Mode 1: Standard Upscaling (FFmpeg Lanczos)'}
+                      </span>
                       <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${mode === 'standard' ? 'bg-white/20 text-white' : 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-400'}`}>
-                        FFmpeg
+                        {executionTarget === 'device' ? 'WebGL2 GPU' : 'FFmpeg'}
                       </span>
                     </div>
                     <p className={`text-[11px] mt-1 leading-relaxed ${mode === 'standard' ? 'text-red-100' : 'text-slate-500 dark:text-slate-400'}`}>
-                      High-precision Lanczos resampling, bitrate/CRF optimization, and H.264/H.265 encoding.
+                      {executionTarget === 'device'
+                        ? 'Catmull-Rom GPU resampling, bitrate/quality optimization, and on-device H.264/MP4 encoding.'
+                        : 'High-precision Lanczos resampling, bitrate/CRF optimization, and H.264/H.265 encoding.'}
                     </p>
                   </button>
 
@@ -1017,22 +1224,34 @@ export const VideoQualityEnhancer: React.FC = () => {
                     <div className="flex items-center justify-between">
                       <span className="text-xs font-bold flex items-center gap-1.5">
                         <Sparkles className="w-3.5 h-3.5" />
-                        <span>Mode 2: AI Video Enhancement (Real-ESRGAN)</span>
+                        <span>
+                          {executionTarget === 'device'
+                            ? 'Mode 2: GPU Adaptive Detail & Denoise'
+                            : 'Mode 2: AI Video Enhancement (Real-ESRGAN)'}
+                        </span>
                       </span>
                       <span
                         className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
                           mode === 'ai'
                             ? 'bg-white/20 text-white'
-                            : capabilities?.aiEnhancementAvailable
+                            : executionTarget === 'device' || capabilities?.aiEnhancementAvailable
                               ? 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-400'
                               : 'bg-amber-500/15 text-amber-700 dark:text-amber-400'
                         }`}
                       >
-                        {capabilities?.aiEnhancementAvailable ? 'GPU Ready' : 'Requires GPU'}
+                        {executionTarget === 'device'
+                          ? deviceCaps?.gpuReady
+                            ? 'GPU Shader'
+                            : 'CPU Shader'
+                          : capabilities?.aiEnhancementAvailable
+                            ? 'GPU Ready'
+                            : 'Requires GPU'}
                       </span>
                     </div>
                     <p className={`text-[11px] mt-1 leading-relaxed ${mode === 'ai' ? 'text-red-100' : 'text-slate-500 dark:text-slate-400'}`}>
-                      Genuine frame-by-frame super-resolution, noise reduction, and temporal smoothing on GPU worker.
+                      {executionTarget === 'device'
+                        ? 'On-device WebGL2 adaptive sharpening and edge-preserving noise reduction shader.'
+                        : 'Genuine frame-by-frame super-resolution, noise reduction, and temporal smoothing on GPU worker.'}
                     </p>
                   </button>
                 </div>
@@ -1176,8 +1395,8 @@ export const VideoQualityEnhancer: React.FC = () => {
                 </div>
               </div>
 
-              {/* Configuration / AI Worker Requirement Notice */}
-              {!loadingCaps && (!capabilities?.ready || isAiModeBlocked) && (
+              {/* Configuration / AI Worker Requirement Notice (Cloud mode only) */}
+              {executionTarget === 'cloud' && !loadingCaps && (!capabilities?.ready || isAiModeBlocked) && (
                 <div
                   role="status"
                   className="glass-inset p-3.5 rounded-xl border-amber-500/30 bg-amber-500/8 text-xs text-amber-800 dark:text-amber-300 space-y-1 leading-relaxed"
@@ -1190,9 +1409,9 @@ export const VideoQualityEnhancer: React.FC = () => {
                   <p>
                     {!capabilities?.ready
                       ? capabilities?.missingConfig?.length
-                        ? `Configure ${capabilities.missingConfig.join(', ')} on the server and click Refresh Backend Status above to unlock enhancement.`
-                        : capsError || capabilities?.workerError || 'External FFmpeg worker is unreachable or unavailable. Check worker logs and refresh backend status.'
-                      : 'Mode 2 (Real-ESRGAN AI Enhancement) requires a GPU worker configured with AI_ENHANCER_API_URL or REALESRGAN_BIN_PATH. Switch to Mode 1 (FFmpeg Lanczos) to process without GPU AI.'}
+                        ? `Configure ${capabilities.missingConfig.join(', ')} on the server or switch to On-Device (CPU/GPU) mode.`
+                        : capsError || capabilities?.workerError || 'External FFmpeg worker is unreachable or unavailable.'
+                      : 'Mode 2 (Real-ESRGAN AI Enhancement) requires a GPU worker configured with AI_ENHANCER_API_URL or REALESRGAN_BIN_PATH.'}
                   </p>
                 </div>
               )}
@@ -1208,9 +1427,9 @@ export const VideoQualityEnhancer: React.FC = () => {
                 <span>
                   {isBusy
                     ? 'Processing Video...'
-                    : loadingCaps
+                    : executionTarget === 'cloud' && loadingCaps
                       ? 'Checking Backend Status...'
-                      : !capabilities?.ready
+                      : executionTarget === 'cloud' && !capabilities?.ready
                         ? 'Backend Configuration Required'
                         : isAiModeBlocked
                           ? 'AI GPU Worker Not Configured'

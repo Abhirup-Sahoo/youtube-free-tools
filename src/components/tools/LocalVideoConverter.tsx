@@ -1,4 +1,4 @@
-import React, { useState, useRef } from 'react'
+import React, { useState, useRef, useEffect } from 'react'
 import {
   Upload,
   Play,
@@ -40,8 +40,21 @@ export const LocalVideoConverter: React.FC = () => {
   const cancelRef = useRef<boolean>(false)
   const mediaRecorderRef = useRef<MediaRecorder | null>(null)
 
+  useEffect(() => {
+    return () => {
+      if (videoSrc) URL.revokeObjectURL(videoSrc)
+    }
+  }, [videoSrc])
+
+  useEffect(() => {
+    return () => {
+      if (convertedUrl) URL.revokeObjectURL(convertedUrl)
+    }
+  }, [convertedUrl])
+
   const handleFile = (file: File) => {
     setErrorMsg(null)
+    if (convertedUrl) URL.revokeObjectURL(convertedUrl)
     setConvertedUrl(null)
     setConvertedSizeStr(null)
 
@@ -49,6 +62,8 @@ export const LocalVideoConverter: React.FC = () => {
       setErrorMsg('Please upload a valid local video file (MP4, WebM, MOV).')
       return
     }
+
+    if (videoSrc) URL.revokeObjectURL(videoSrc)
 
     const sizeStr = file.size > 1024 * 1024
       ? `${(file.size / (1024 * 1024)).toFixed(1)} MB`
@@ -90,54 +105,58 @@ export const LocalVideoConverter: React.FC = () => {
   // Audio extraction to WAV using Web Audio API
   const convertToAudioWav = async (video: HTMLVideoElement): Promise<Blob> => {
     const audioCtx = new (window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext)()
-    const response = await fetch(video.src)
-    const arrayBuffer = await response.arrayBuffer()
-    const audioBuffer = await audioCtx.decodeAudioData(arrayBuffer)
+    try {
+      const response = await fetch(video.src)
+      const arrayBuffer = await response.arrayBuffer()
+      const audioBuffer = await audioCtx.decodeAudioData(arrayBuffer)
 
-    // Encode audioBuffer to WAV Blob
-    const numOfChan = audioBuffer.numberOfChannels
-    const length = audioBuffer.length * numOfChan * 2 + 44
-    const buffer = new ArrayBuffer(length)
-    const view = new DataView(buffer)
-    const channels = []
-    let sampleRate = audioBuffer.sampleRate
-    let offset = 0
-    let pos = 0
+      // Encode audioBuffer to WAV Blob
+      const numOfChan = audioBuffer.numberOfChannels
+      const length = audioBuffer.length * numOfChan * 2 + 44
+      const buffer = new ArrayBuffer(length)
+      const view = new DataView(buffer)
+      const channels = []
+      const sampleRate = audioBuffer.sampleRate
+      let offset = 0
+      let pos = 0
 
-    // "RIFF"
-    view.setUint32(0, 0x46464952, true)
-    view.setUint32(4, length - 8, true)
-    // "WAVE"
-    view.setUint32(8, 0x45564157, true)
-    // "fmt " chunk
-    view.setUint32(12, 0x20746d66, true)
-    view.setUint32(16, 16, true)
-    view.setUint16(20, 1, true) // PCM
-    view.setUint16(22, numOfChan, true)
-    view.setUint32(24, sampleRate, true)
-    view.setUint32(28, sampleRate * 2 * numOfChan, true)
-    view.setUint16(32, numOfChan * 2, true)
-    view.setUint16(34, 16, true) // 16-bit
-    // "data" chunk
-    view.setUint32(36, 0x61746164, true)
-    view.setUint32(40, length - pos - 4, true)
-    pos = 44
+      // "RIFF"
+      view.setUint32(0, 0x46464952, true)
+      view.setUint32(4, length - 8, true)
+      // "WAVE"
+      view.setUint32(8, 0x45564157, true)
+      // "fmt " chunk
+      view.setUint32(12, 0x20746d66, true)
+      view.setUint32(16, 16, true)
+      view.setUint16(20, 1, true) // PCM
+      view.setUint16(22, numOfChan, true)
+      view.setUint32(24, sampleRate, true)
+      view.setUint32(28, sampleRate * 2 * numOfChan, true)
+      view.setUint16(32, numOfChan * 2, true)
+      view.setUint16(34, 16, true) // 16-bit
+      // "data" chunk
+      view.setUint32(36, 0x61746164, true)
+      view.setUint32(40, length - pos - 4, true)
+      pos = 44
 
-    for (let i = 0; i < audioBuffer.numberOfChannels; i++) {
-      channels.push(audioBuffer.getChannelData(i))
-    }
-
-    while (offset < audioBuffer.length) {
-      for (let i = 0; i < numOfChan; i++) {
-        let sample = Math.max(-1, Math.min(1, channels[i][offset]))
-        sample = (0.5 + sample < 0 ? sample * 32768 : sample * 32767) | 0
-        view.setInt16(pos, sample, true)
-        pos += 2
+      for (let i = 0; i < audioBuffer.numberOfChannels; i++) {
+        channels.push(audioBuffer.getChannelData(i))
       }
-      offset++
-    }
 
-    return new Blob([buffer], { type: 'audio/wav' })
+      while (offset < audioBuffer.length) {
+        for (let i = 0; i < numOfChan; i++) {
+          let sample = Math.max(-1, Math.min(1, channels[i][offset]))
+          sample = (0.5 + sample < 0 ? sample * 32768 : sample * 32767) | 0
+          view.setInt16(pos, sample, true)
+          pos += 2
+        }
+        offset++
+      }
+
+      return new Blob([buffer], { type: 'audio/wav' })
+    } finally {
+      await audioCtx.close().catch(() => {})
+    }
   }
 
   // Convert Video
