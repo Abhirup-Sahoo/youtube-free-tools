@@ -4,7 +4,7 @@ import tailwindcss from '@tailwindcss/vite'
 
 function adsenseAdsTxtPlugin(mode: string): Plugin {
   const env = loadEnv(mode, process.cwd(), '')
-  const publisherId = (env.VITE_ADSENSE_PUBLISHER_ID ?? '').trim()
+  const publisherId = (env.VITE_ADSENSE_PUBLISHER_ID ?? env.ADSENSE_PUBLISHER_ID ?? '').trim()
   const isValid = /^ca-pub-\d{16}$/.test(publisherId)
   const adsTxtBody = isValid
     ? `google.com, ${publisherId.replace(/^ca-/, '')}, DIRECT, f08c47fec0942fa0\n`
